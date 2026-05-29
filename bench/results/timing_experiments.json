@@ -1,0 +1,91 @@
+{
+  "methodology": {
+    "sequential": "one evaluation completes before the next starts; block_until_ready / cuda sync",
+    "batched": "vmap over a pre-set profile grid; amortized ms/eval is not MCMC step latency",
+    "n_warmup": 3,
+    "n_runs": 50,
+    "batch_size": 32
+  },
+  "create_ms": 13.718255999265239,
+  "tszcuda_seq_fixed_yell": {
+    "n": 50,
+    "median_ms": 0.338379992172122,
+    "mean_ms": 0.34401351993437856,
+    "std_ms": 0.026026955996810937,
+    "p95_ms": 0.34671105167944916,
+    "min_ms": 0.33637699380051345,
+    "max_ms": 0.5241100006969646,
+    "description": "CUDA Graph replay; y_ell fixed at create (integration-only MCMC lower bound)"
+  },
+  "tszcuda_seq_create_run_destroy": {
+    "n": 20,
+    "median_ms": 2.1171764965401962,
+    "mean_ms": 2.158225949824555,
+    "std_ms": 0.20908644079635005,
+    "p95_ms": 2.5442595593631268,
+    "min_ms": 1.8578499875729904,
+    "max_ms": 2.639308004290797,
+    "description": "create+run+destroy each call at fixed y_ell (avoid in production)"
+  },
+  "device": "cuda:0",
+  "ell_bins": 80,
+  "factory_setup_ms": 7083.261378997122,
+  "classy_seq_fixed_profile": {
+    "n": 50,
+    "median_ms": 0.6295644998317584,
+    "mean_ms": 0.6393712805584073,
+    "std_ms": 0.042612141939439026,
+    "p95_ms": 0.7090661012625786,
+    "min_ms": 0.6046909984434023,
+    "max_ms": 0.8855339983711019,
+    "description": "cl_yy_factory; same ProfileParamsA10 each call (optimistic sequential)"
+  },
+  "classy_seq_varying_profile": {
+    "n": 50,
+    "median_ms": 0.6307559960987419,
+    "mean_ms": 0.6337975591304712,
+    "std_ms": 0.022671157921611108,
+    "p95_ms": 0.6704206425638404,
+    "min_ms": 0.5931640043854713,
+    "max_ms": 0.717079994501546,
+    "description": "cl_yy_factory; fresh random P0,beta each call (MCMC-relevant sequential)"
+  },
+  "classy_seq_varying_grad": {
+    "n": 50,
+    "median_ms": 3.359859503689222,
+    "mean_ms": 3.396244080213364,
+    "std_ms": 0.16948368262711488,
+    "p95_ms": 3.67947449631174,
+    "min_ms": 3.2608350011287257,
+    "max_ms": 4.239189001964405,
+    "description": "jax.grad through cl_yy_factory; varying profile each call (NUTS-like)"
+  },
+  "classy_seq_full_cl_yy": {
+    "n": 20,
+    "median_ms": 55.713128502247855,
+    "mean_ms": 52.56071309922845,
+    "std_ms": 8.059265373853155,
+    "p95_ms": 58.666360501229065,
+    "min_ms": 31.87978098867461,
+    "max_ms": 58.88701700314414,
+    "description": "cl_yy full pipeline per call (not recommended for MCMC; upper reference)"
+  },
+  "classy_vmap_x32": {
+    "n": 50,
+    "median_ms": 18.859420000808313,
+    "mean_ms": 18.933194059936795,
+    "std_ms": 0.2622542496368991,
+    "p95_ms": 19.52387845449266,
+    "min_ms": 18.696960993111134,
+    "max_ms": 19.938962999731302,
+    "batch_size": 32,
+    "total_median_ms": 18.859420000808313,
+    "per_eval_amortized_ms": 0.5893568750252598,
+    "description": "vmap\u00d732 over pre-set profile grid; amortized ms/eval is NOT MCMC step latency",
+    "first_batch_after_compile_ms": 18.930262987851165
+  },
+  "comparison": {
+    "classy_varying_over_tszcuda_integration_only": 1.8640463700285756,
+    "note": "tszcuda fixed-y_ell is a lower bound; classy varying profile is closer to profile MCMC sequential cost"
+  }
+}

@@ -1,0 +1,288 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{hyperref}
+
+\title{tszcuda: GPU tSZ Power Spectrum vs.\ classy\_szlite}
+\author{tszcuda benchmark notes}
+\date{May 29, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We report correctness and timing for \texttt{tszcuda}, a CUDA implementation of
+the thermal Sunyaev--Zeldovich (tSZ) angular power spectrum $C_\ell^{yy}$
+(1-halo + 2-halo Limber integrals). The reference is
+\texttt{classy\_szlite}~\cite{classy_szlite} on Orion GPU. With
+production-resolution export grids, \texttt{tszcuda} matches the reference to
+$\lesssim 2\times 10^{-5}$ in the total spectrum. Sequential timing experiments
+(\S\ref{tab:timing}) show \texttt{tszcuda} integration-only at $\approx 0.34$\,ms
+vs.\ \texttt{classy} profile-varying factory at $\approx 0.63$\,ms; batched
+\texttt{vmap} amortized figures are reported separately and are not MCMC step
+latency.
+\end{abstract}
+
+\section{Scope}
+
+\texttt{tszcuda} targets repeated evaluation of $C_\ell^{yy}$ at fixed
+cosmology with varying profile nuisance parameters---the use case of
+\texttt{classy\_szlite.cl\_yy\_factory}. The CUDA path does \emph{not}
+re-implement the full halo-model pipeline on device. Instead,
+\texttt{bench/export\_classy\_ref.py} exports pre-tabulated Compton-$y$
+profiles $y_\ell(M,z)$, halo mass functions, biases, and linear $P(k,z)$ from
+\texttt{classy\_szlite}; \texttt{tszcuda} performs only the Limber integrals
+on GPU inside a persistent CUDA Graph.
+
+All correctness claims below are against \texttt{classy\_szlite}, not
+\texttt{hmfast} (which was found to produce unphysical $D_\ell$ shapes).
+
+\section{Physical setup}
+
+\begin{itemize}
+  \item Cosmology: Planck-2018-like
+        ($\Omega_b h^2=0.02242$, $\Omega_c h^2=0.11933$, $H_0=67.66$,
+        $n_s=0.9665$, $\ln(10^{10}A_s)=3.047$, $\tau=0.0544$).
+  \item Pressure profile: Arnaud et al.\ 2010 (A10) GNFW with
+        \texttt{ProfileParamsA10}, $B=1.4$.
+  \item Profile truncation: $x_{\rm out,SZ}=4$ (matching \texttt{cl\_yy} /
+        \texttt{classy\_sz} convention).
+  \item Multipoles: 80 log-spaced bins, $\ell\in[10,10^4]$.
+  \item Integration grids (classy defaults):
+        $n_z=100$ redshifts (geomspace $0.005$--$3$),
+        $n_m=200$ masses ($10^{10}$--$3.5\times 10^{15}\,M_\odot$),
+        $\Delta=500$ critical overdensity.
+  \item Damping: disabled ($k_{\rm damp}=0$).
+\end{itemize}
+
+The dimensionless spectrum is converted to $D_\ell = \ell(\ell+1)C_\ell/(2\pi)$.
+Likelihood-scale plots use $10^{12}\,D_\ell$ ($\sim\mu\mathrm{K}^2$).
+
+\section{Implementation}
+
+\subsection{classy\_szlite reference path}
+
+For each $(\ell, z, M)$ the reference builds
+\begin{equation}
+  y_\ell = \mathrm{PREFAC\_Y\_E}\, P_{500}\, \tilde u(k_\ell)\,
+           \frac{(1+z)^2}{\chi^2},
+  \qquad
+  k_\ell = \frac{\ell+\tfrac12}{\chi},
+\end{equation}
+with $\mathrm{PREFAC\_Y\_E} = (\sigma_T/m_e c^2)\times(\mathrm{Mpc\to cm})$.
+Then
+\begin{align}
+  C_\ell^{1h} &= \int dz\,\frac{dV}{d\Omega\,dz}
+                 \int d\ln M\,\frac{dn}{d\ln M}\, y_\ell^2, \\
+  C_\ell^{2h} &= \int dz\,\frac{dV}{d\Omega\,dz}\, P_{\rm lin}(k_\ell)
+                 \left[\int d\ln M\,\frac{dn}{d\ln M}\, b\, y_\ell\right]^2.
+\end{align}
+
+\subsection{tszcuda GPU path}
+
+When \texttt{y\_ell} tables are supplied (\texttt{classy\_mode=1}), the legacy
+GNFW + FFTLog Hankel kernels are skipped. Device kernels evaluate the
+$(\ell,z)$ integrand using exported $y_\ell$, trapezoid over $z$ with
+$\chi^2/H(z)$ volume element, and trapz over $\ln M$. A CUDA Graph captures
+the full launch sequence after one-time buffer upload.
+
+Compute host: Orion (\texttt{lxu@orion}), NVIDIA GPU (\texttt{cuda:0}),
+CUDA~13.0, \texttt{cmbagent\_env} Python/JAX stack.
+
+\section{Correctness}
+
+Table~\ref{tab:correctness} summarizes the maximum relative error of
+\texttt{tszcuda} against the \texttt{classy\_szlite} export on the \emph{same}
+grids and $y_\ell$ tables (apples-to-apples integration check).
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lrr}
+\toprule
+Term & max $\lvert\Delta C/C\rvert$ & mean $\lvert\Delta C/C\rvert$ \\
+\midrule
+1-halo  & $1.35\times 10^{-14}$ & $1.28\times 10^{-14}$ \\
+2-halo  & $1.03\times 10^{-4}$  & $2.10\times 10^{-5}$  \\
+Total   & $2.55\times 10^{-5}$  & $3.07\times 10^{-6}$  \\
+\bottomrule
+\end{tabular}
+\caption{Correctness vs.\ \texttt{classy\_szlite} export reference (Orion,
+May 29, 2026).}
+\label{tab:correctness}
+\end{table}
+
+Peak total $D_\ell$ occurs at $\ell \approx 3822$ with
+$10^{12} D_\ell \approx 0.988$ for both codes.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.98\linewidth]{tszcuda_vs_classy_szlite.png}
+\caption{tSZ $D_\ell$: \texttt{tszcuda} vs.\ \texttt{classy\_szlite} export
+(left), ratio and relative difference (right). Curves overlap at the plotted
+precision.}
+\label{fig:compare}
+\end{figure}
+
+\subsection{Grid resolution and $P(k)$ interpolation}
+
+Production export grids (\texttt{cl\_yy} defaults: $n_z=100$ geomspace,
+$n_m=200$, $M_{\max}=3.5\times 10^{15}\,M_\odot$) are required; a coarse
+grid ($n_z=32$ linear, $n_m=64$, $M_{\max}=10^{15}\,M_\odot$) produces a
+spurious low-$\ell$ shoulder. The 2-halo term uses log--log interpolation in
+$k$ and $P(k)$, matching \texttt{classy\_szlite}.
+
+\section{Timing methodology}
+
+\subsection{Sequential vs.\ batch evaluation}
+
+For inference workloads (NUTS, ensemble samplers, Fisher forecasts built
+point-by-point), what matters is the \textbf{latency of one sequential
+evaluation}: the sampler proposes a parameter vector, waits for
+$C_\ell^{yy}(\theta)$, then moves on. This is fundamentally different from
+being handed a pre-set parameter \emph{grid} and evaluating the forward model
+on all grid points at once---for example via \texttt{jax.vmap}, a batched GPU
+kernel, or an embarrassingly parallel parameter sweep.
+
+Batch evaluation amortizes fixed overheads (compilation, kernel launch,
+memory setup) across many $\theta$ values and reports a \emph{throughput} in
+calls/s. Throughput numbers can look much more favourable than sequential
+latency and are \emph{not} directly transferable to MCMC wall time unless the
+sampler itself is vectorised over chains \emph{and} the implementation supports
+independent batched forward models without serialising results.
+
+Our reported timings are intentionally \textbf{sequential}:
+\begin{itemize}
+  \item one call starts only after the previous call has fully completed
+        (\texttt{block\_until\_ready} / \texttt{cudaStreamSynchronize});
+  \item no \texttt{vmap}, no parameter batching, no overlapping launches;
+  \item median over 50 timed calls after 3 warmup calls (steady state).
+\end{itemize}
+This matches the inner loop of a typical MCMC chain better than a batched
+grid benchmark would.
+
+Extended experiments are in \texttt{bench/timing\_experiments.py}.
+
+\subsection{Experiment matrix}
+
+Table~\ref{tab:timing} and Figure~\ref{fig:timing} compare several regimes on
+Orion GPU (80 $\ell$ bins, production $z/M$ grids, May 29, 2026):
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{llr}
+\toprule
+Mode & What it measures & median (ms) \\
+\midrule
+\multicolumn{3}{l}{\textit{Sequential --- MCMC-relevant}} \\
+\texttt{tszcuda} fixed $y_\ell$ & CUDA Graph replay; integration only & 0.34 \\
+\texttt{tszcuda} create+run+destroy & naive per-step recreate (do not use) & 2.12 \\
+\texttt{classy} factory, fixed profile & optimistic sequential & 0.63 \\
+\texttt{classy} factory, varying $P_0,\beta$ & MCMC-like sequential & 0.63 \\
+\texttt{classy} factory + \texttt{jax.grad} & NUTS-like sequential & 3.36 \\
+\texttt{classy} full \texttt{cl\_yy} & rebuilds emulators each call & 55.7 \\
+\midrule
+\multicolumn{3}{l}{\textit{Batched --- \textbf{not} MCMC step latency}} \\
+\texttt{vmap}$\times 32$ total & 32 profiles on a pre-set grid & 18.9 \\
+\texttt{vmap}$\times 32$ amortized & total$/32$ (misleading for MCMC) & 0.59 \\
+\bottomrule
+\end{tabular}
+\caption{Timing experiment summary ($n=50$ sequential runs unless noted).
+Factory one-time setup (first \texttt{ev} incl.\ JAX compile): $\approx 7.1$\,s;
+\texttt{tszcuda\_create} on warm process: $\approx 14$\,ms.}
+\label{tab:timing}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.98\linewidth]{timing_experiments.png}
+\caption{Left: sequential per-call latencies. Right: batched \texttt{vmap}$\times 32$
+total vs.\ amortized per-eval time (not equivalent to MCMC step latency) vs.\
+best sequential varying-profile call.}
+\label{fig:timing}
+\end{figure}
+
+\subsection{Interpretation}
+
+\paragraph{Profile-varying sequential MCMC.}
+Drawing a fresh \texttt{ProfileParamsA10} each call does \emph{not} change
+\texttt{classy\_szlite} latency measurably ($0.63$\,ms fixed vs.\ varying):
+the factory JIT path already covers the profile-dependent GNFW transform plus
+Limber integration. This is the fair sequential reference for profile MCMC at
+fixed cosmology.
+
+\paragraph{\texttt{tszcuda} is integration-only today.}
+At fixed exported $y_\ell$, \texttt{tszcuda\_run} takes $\approx 0.34$\,ms
+($\approx 1.9\times$ faster than \texttt{classy} sequential varying profile).
+That is a \textbf{lower bound}: a profile-varying chain still needs
+$y_\ell(M,z,\ell)$ rebuilt when $(P_0,\beta,\ldots)$ change. Until that step
+runs on device, end-to-end MCMC cannot beat \texttt{classy} by the full
+integration ratio.
+
+\paragraph{NUTS / gradients.}
+Reverse-mode \texttt{jax.grad} through the factory raises sequential latency
+to $\approx 3.4$\,ms per step---dominant for HMC/NUTS even when the forward
+pass alone is sub-millisecond.
+
+\paragraph{Batched \texttt{vmap}.}
+Evaluating 32 profiles in one \texttt{vmap} call takes $\approx 19$\,ms total
+($\approx 0.59$\,ms amortized). The amortized figure is \emph{close to} the
+sequential varying-profile latency but answers a different question: a single
+MCMC chain cannot issue 32 proposals in parallel. Batched timings are useful
+for grid searches or multi-chain vectorisation, not for quoting one-chain
+NUTS wall time.
+
+\paragraph{Anti-pattern.}
+Recreating \texttt{tszcuda} each sequential call costs $\approx 2.1$\,ms
+($\sim 6\times$ the Graph replay). Persistent \texttt{create} + replay is
+required.
+
+\section{Reproducibility}
+
+\begin{verbatim}
+./bench/run_orion.sh
+\end{verbatim}
+
+Outputs: \texttt{bench/results/benchmark.json},
+\texttt{bench/results/timing\_experiments.json},
+\texttt{bench/results/timing\_experiments.png},
+\texttt{bench/results/tszcuda\_vs\_classy\_szlite.json},
+\texttt{bench/results/tszcuda\_vs\_classy\_szlite.png}.
+
+Local workflow:
+\begin{verbatim}
+pip install -e /path/to/classy_szlite
+export CLASSY_SZLITE_DATA_DIR=/path/to/class_sz_data_directory
+python3 bench/export_classy_ref.py --out bench/results/ref.npz
+python3 bench/benchmark.py --data bench/results/ref.npz \
+       --lib build/libtszcuda.so
+python3 bench/timing_experiments.py --data bench/results/ref.npz \
+       --lib build/libtszcuda.so
+python3 bench/compare_classy_szlite.py --data bench/results/ref.npz \
+       --lib build/libtszcuda.so
+\end{verbatim}
+
+\section{Summary}
+
+\begin{itemize}
+  \item \texttt{tszcuda} matches \texttt{classy\_szlite} to integration
+        precision ($\lesssim 2\times 10^{-5}$ total) on production grids.
+  \item Sequential MCMC-relevant timing: \texttt{classy} varying profile
+        $\approx 0.63$\,ms; \texttt{tszcuda} integration-only $\approx 0.34$\,ms
+        (lower bound); NUTS with \texttt{jax.grad} $\approx 3.4$\,ms.
+  \item Batched \texttt{vmap}$\times 32$ amortizes to $\approx 0.59$\,ms/eval
+        but is not interchangeable with one-chain sequential latency.
+  \item Full \texttt{cl\_yy} per call ($\approx 56$\,ms) should not be used
+        for profile MCMC; use \texttt{cl\_yy\_factory} or persistent CUDA Graph.
+\end{itemize}
+
+\begin{thebibliography}{9}
+\bibitem{classy_szlite}
+CLASS-SZ collaboration,
+\texttt{classy\_szlite}: JAX halo-model tSZ power spectra,
+\url{https://github.com/CLASS-SZ/classy_szlite}.
+\end{thebibliography}
+
+\end{document}

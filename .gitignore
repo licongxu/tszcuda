@@ -1,6 +1,13 @@
 build/
 *.so
 *.o
-bench/results/
 *.npz
 *.log
+bench/results/*
+!bench/results/benchmark.json
+!bench/results/tszcuda_vs_classy_szlite.json
+!bench/results/tszcuda_vs_classy_szlite.png
+!bench/results/timing_experiments.json
+!bench/results/timing_experiments.png
+!bench/results/tszcuda_report.tex
+!bench/results/tszcuda_report.pdf

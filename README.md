@@ -25,7 +25,7 @@ chmod +x bench/run_orion.sh
 ./bench/run_orion.sh
 ```
 
-Results land in `bench/results/benchmark.remote.json` and `bench/results/tszcuda_vs_classy_szlite.png`.
+Results land in `bench/results/benchmark.json`, `tszcuda_vs_classy_szlite.png`, and `timing_experiments.png`.
 
 Local run (after installing classy_szlite and exporting reference data):
 

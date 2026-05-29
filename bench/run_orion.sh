@@ -61,11 +61,11 @@ cp bench/results/benchmark.json bench/results/timing_experiments.json \\
 cat bench/results/benchmark.json
 "
 
-scp -o BatchMode=yes "$ORION:${OUT_REMOTE}/tszcuda_vs_classy_szlite.png" "$RESULTS/" 2>/dev/null || true
 scp -o BatchMode=yes "$ORION:${OUT_REMOTE}/benchmark.json" "$RESULTS/benchmark.json" 2>/dev/null || true
-scp -o BatchMode=yes "$ORION:${OUT_REMOTE}/benchmark.json" "$RESULTS/benchmark.remote.json" 2>/dev/null || true
 scp -o BatchMode=yes "$ORION:${OUT_REMOTE}/timing_experiments.json" "$RESULTS/" 2>/dev/null || true
 scp -o BatchMode=yes "$ORION:${OUT_REMOTE}/timing_experiments.png" "$RESULTS/" 2>/dev/null || true
+scp -o BatchMode=yes "$ORION:${OUT_REMOTE}/tszcuda_vs_classy_szlite.png" "$RESULTS/" 2>/dev/null || true
+scp -o BatchMode=yes "$ORION:${OUT_REMOTE}/tszcuda_vs_classy_szlite.json" "$RESULTS/" 2>/dev/null || true
 
-echo "Wrote $RESULTS/benchmark.remote.json"
+echo "Wrote $RESULTS/benchmark.json"
 echo "====================================================="
